@@ -21,4 +21,5 @@ bashio::log.info "Starting MainMenu Backend & Frontend..."
 /usr/local/bin/main-menu-pocketbase serve \
     --http=0.0.0.0:8099 \
     --dir=/data/mainmenu_data \
-    --publicDir=/app/mainmenu_public
+    --publicDir=/app/mainmenu_public \
+    --migrationsDir="/app/pb_migrations"
