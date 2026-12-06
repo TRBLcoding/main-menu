@@ -101,7 +101,7 @@ function encodeCode128Bits(text) {
   return bits;
 }
 
-export function BarcodeSVG({ value, height = 100, className = '' }) {
+export function BarcodeSVG({ value, height = 140, className = '' }) {
   const { bits, format } = useMemo(() => {
     const trimmed = String(value || '').trim();
     if (isValidEAN13(trimmed)) {
@@ -110,22 +110,22 @@ export function BarcodeSVG({ value, height = 100, className = '' }) {
     return { bits: encodeCode128Bits(trimmed), format: 'Code 128' };
   }, [value]);
 
-  const quietZone = 10;
+  const quietZone = 6;
   const totalWidth = bits.length + quietZone * 2;
 
   return (
     <svg
-      viewBox={`0 0 ${totalWidth} ${height}`}
-      height={height}
-      preserveAspectRatio="xMidYMid meet"
+      viewBox={`0 0 ${totalWidth} 100`}
+      preserveAspectRatio="none"
       shapeRendering="crispEdges"
-      className={`w-full max-w-full ${className}`}
+      style={{ width: '100%', height: `${height}px` }}
+      className={`block w-full ${className}`}
       aria-label={`Streepjescode (${format}) voor ${value}`}
     >
-      <rect width={totalWidth} height={height} fill="#FFFFFF" />
+      <rect width={totalWidth} height={100} fill="#FFFFFF" />
       {bits.split('').map((bit, idx) =>
         bit === '1' ? (
-          <rect key={idx} x={idx + quietZone} y={0} width={1} height={height} fill="#000000" />
+          <rect key={idx} x={idx + quietZone} y={0} width={1} height={100} fill="#000000" />
         ) : null
       )}
     </svg>

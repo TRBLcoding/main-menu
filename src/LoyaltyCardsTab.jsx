@@ -1,11 +1,12 @@
 import { useState, useEffect, useMemo } from 'react';
 import { pb } from './pocketbaseClient';
 import { getSingleFileUrl } from './pbCollections';
-import { QRCodeSVG } from './qrCodeGenerator';
-import { BarcodeSVG } from './barcodeGenerator';
+import { QRCodeSVG } from './qrCodeGenerator.jsx';
+import { BarcodeSVG } from './barcodeGenerator.jsx';
+import { parseCodeFromImage } from './codeScanner';
 import {
   QrCode, Barcode, Plus, Trash2, Edit2, X, Sun, ImagePlus,
-  Loader2, Search, CreditCard
+  Loader2, Search, CreditCard, CheckCircle2, Sparkles
 } from 'lucide-react';
 import imageCompression from 'browser-image-compression';
 
@@ -22,7 +23,6 @@ function getCardGradient(colorId) {
   return CARD_COLORS.find((c) => c.id === colorId)?.bg || CARD_COLORS[0].bg;
 }
 
-// Default to 1D barcode for numeric loyalty numbers if code_type was not explicitly set
 function resolveCodeType(card) {
   if (card?.code_type === 'barcode' || card?.code_type === 'qr') {
     return card.code_type;
@@ -45,6 +45,8 @@ export default function LoyaltyCardsTab({ loyaltyCards, setLoyaltyCards }) {
   const [notes, setNotes] = useState('');
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState('');
+  const [isScanningImage, setIsScanningImage] = useState(false);
+  const [scanFeedback, setScanFeedback] = useState(null); // { type: 'success' | 'warn', text: string }
   const [isSaving, setIsSaving] = useState(false);
 
   // Max brightness / Wake Lock in scan mode
@@ -86,6 +88,7 @@ export default function LoyaltyCardsTab({ loyaltyCards, setLoyaltyCards }) {
     setNotes('');
     setImageFile(null);
     setImagePreview('');
+    setScanFeedback(null);
     setIsFormOpen(true);
   }
 
@@ -99,6 +102,7 @@ export default function LoyaltyCardsTab({ loyaltyCards, setLoyaltyCards }) {
     setNotes(card.notes || '');
     setImageFile(null);
     setImagePreview(getSingleFileUrl(card, 'image'));
+    setScanFeedback(null);
     setIsFormOpen(true);
   }
 
@@ -116,16 +120,48 @@ export default function LoyaltyCardsTab({ loyaltyCards, setLoyaltyCards }) {
 
   async function handleImageUpload(file) {
     if (!file || !file.type.startsWith('image/')) return;
+    setScanFeedback(null);
+    setIsScanningImage(true);
+
     try {
-      const compressed = await imageCompression(file, {
-        maxSizeMB: 1,
-        maxWidthOrHeight: 1200,
-        useWebWorker: true
-      });
+      // Compress for storage preview while parsing the original sharp image first
+      const [parsedResult, compressed] = await Promise.all([
+        parseCodeFromImage(file).catch((err) => {
+          console.error('Code parsen uit afbeelding mislukt:', err);
+          return null;
+        }),
+        imageCompression(file, {
+          maxSizeMB: 1,
+          maxWidthOrHeight: 1400,
+          useWebWorker: true
+        })
+      ]);
+
       setImageFile(compressed);
       setImagePreview(URL.createObjectURL(compressed));
+
+      if (parsedResult?.code) {
+        setCardCode(parsedResult.code);
+        setCodeType(parsedResult.codeType);
+        if (!storeName.trim() && parsedResult.storeName) {
+          setStoreName(parsedResult.storeName);
+        }
+        setScanFeedback({
+          type: 'success',
+          text: `${
+            parsedResult.codeType === 'qr' ? 'QR-code' : 'Streepjescode'
+          } uitgelezen: ${parsedResult.code}`
+        });
+      } else {
+        setScanFeedback({
+          type: 'warn',
+          text: 'Geen code automatisch herkend; originele afbeelding blijft wel bewaard.'
+        });
+      }
     } catch (err) {
       console.error('Afbeelding verwerken mislukt:', err);
+    } finally {
+      setIsScanningImage(false);
     }
   }
 
@@ -218,7 +254,7 @@ export default function LoyaltyCardsTab({ loyaltyCards, setLoyaltyCards }) {
           <div>
             <h2 className="text-2xl font-bold dark:text-white">Klantenkaarten</h2>
             <p className="text-sm text-gray-500 dark:text-gray-400">
-              Tik op een kaart voor streepjescode- of QR-weergave op maximale helderheid
+              Tik op een kaart voor brede streepjescode- of QR-weergave op maximale helderheid
             </p>
           </div>
         </div>
@@ -258,8 +294,8 @@ export default function LoyaltyCardsTab({ loyaltyCards, setLoyaltyCards }) {
           <CreditCard size={48} className="mx-auto mb-3 text-purple-400 opacity-50" />
           <p className="text-lg font-medium">Nog geen klantenkaarten opgeslagen.</p>
           <p className="text-sm mt-1">
-            Voeg je klantenkaarten (bv. Colruyt Xtra, Delhaize, Kruidvat) toe met streepjescode of
-            QR-code.
+            Voeg je klantenkaarten toe of upload een foto — de QR- of streepjescode wordt direct
+            uitgelezen.
           </p>
         </div>
       ) : (
@@ -273,7 +309,7 @@ export default function LoyaltyCardsTab({ loyaltyCards, setLoyaltyCards }) {
                 onClick={() => setActiveScanCard(card)}
                 className={`bg-gradient-to-br ${getCardGradient(
                   card.color
-                )} text-white rounded-2xl p-5 shadow-md hover:shadow-xl hover:-translate-y-0.5 transition cursor-pointer flex flex-col justify-between min-h-[168px] relative group`}
+                )} text-white rounded-2xl p-5 shadow-md hover:shadow-xl hover:-translate-y-0.5 transition cursor-pointer flex flex-col justify-between min-h-[185px] relative group`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
@@ -303,32 +339,41 @@ export default function LoyaltyCardsTab({ loyaltyCards, setLoyaltyCards }) {
                   </div>
                 </div>
 
-                <div className="flex items-end justify-between gap-3 mt-6">
-                  <div className="min-w-0">
-                    <span className="text-[11px] uppercase tracking-wider text-white/75 block">
-                      {type === 'barcode' ? 'Streepjescode' : 'QR-code'} • Tik om te scannen
-                    </span>
-                    <span className="font-mono text-sm font-semibold tracking-wider truncate block">
-                      {card.card_code || 'Afbeelding-kaart'}
-                    </span>
+                {/* Wide Barcode Strip OR QR Layout */}
+                {card.card_code && type === 'barcode' ? (
+                  <div className="mt-4 space-y-1.5">
+                    <div className="w-full bg-white px-2 py-2 rounded-xl shadow-sm overflow-hidden">
+                      <BarcodeSVG value={card.card_code} height={46} />
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-white/85">
+                      <span className="font-mono font-semibold tracking-wider truncate">
+                        {card.card_code}
+                      </span>
+                      <span className="uppercase tracking-wider opacity-80">Tik voor max</span>
+                    </div>
                   </div>
+                ) : (
+                  <div className="flex items-end justify-between gap-3 mt-6">
+                    <div className="min-w-0">
+                      <span className="text-[11px] uppercase tracking-wider text-white/75 block">
+                        QR-code • Tik om te scannen
+                      </span>
+                      <span className="font-mono text-sm font-semibold tracking-wider truncate block">
+                        {card.card_code || 'Afbeelding-kaart'}
+                      </span>
+                    </div>
 
-                  <div className="bg-white p-1.5 rounded-xl shadow flex-shrink-0">
-                    {card.card_code ? (
-                      type === 'barcode' ? (
-                        <div className="w-20 h-11 flex items-center justify-center overflow-hidden">
-                          <BarcodeSVG value={card.card_code} height={40} />
-                        </div>
+                    <div className="bg-white p-1.5 rounded-xl shadow flex-shrink-0">
+                      {card.card_code ? (
+                        <QRCodeSVG value={card.card_code} size={50} />
+                      ) : cardImg ? (
+                        <img src={cardImg} alt="" className="w-12 h-12 object-cover rounded" />
                       ) : (
-                        <QRCodeSVG value={card.card_code} size={44} />
-                      )
-                    ) : cardImg ? (
-                      <img src={cardImg} alt="" className="w-11 h-11 object-cover rounded" />
-                    ) : (
-                      <Barcode size={44} className="text-black" />
-                    )}
+                        <QrCode size={48} className="text-black" />
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             );
           })}
@@ -340,9 +385,9 @@ export default function LoyaltyCardsTab({ loyaltyCards, setLoyaltyCards }) {
         <div
           onClick={() => setActiveScanCard(null)}
           style={{ filter: 'brightness(1.15) contrast(1.1)' }}
-          className="fixed inset-0 bg-white text-black z-[200] flex flex-col items-center justify-between p-6 select-none"
+          className="fixed inset-0 bg-white text-black z-[200] flex flex-col items-center justify-between p-4 sm:p-6 select-none"
         >
-          <div className="w-full max-w-md flex items-center justify-between">
+          <div className="w-full max-w-3xl flex items-center justify-between">
             <div className="flex items-center gap-2 bg-amber-100 text-amber-900 px-3 py-1.5 rounded-full text-xs font-bold">
               <Sun size={16} className="text-amber-600" />
               Maximale schermhelderheid actief
@@ -359,10 +404,10 @@ export default function LoyaltyCardsTab({ loyaltyCards, setLoyaltyCards }) {
 
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex flex-col items-center text-center max-w-md w-full space-y-6 my-auto"
+            className="flex flex-col items-center text-center w-full max-w-3xl space-y-6 my-auto"
           >
             <div>
-              <h2 className="text-3xl font-extrabold text-black tracking-tight">
+              <h2 className="text-3xl sm:text-4xl font-extrabold text-black tracking-tight">
                 {activeScanCard.store_name}
               </h2>
               {activeScanCard.notes && (
@@ -371,30 +416,30 @@ export default function LoyaltyCardsTab({ loyaltyCards, setLoyaltyCards }) {
             </div>
 
             {activeScanCard.card_code && activeScanType === 'barcode' && (
-              <div className="w-full p-5 bg-white rounded-3xl border-2 border-gray-200 shadow-lg flex flex-col items-center justify-center">
-                <BarcodeSVG value={activeScanCard.card_code} height={130} />
+              <div className="w-full px-2 sm:px-6 py-6 bg-white rounded-3xl border-2 border-gray-200 shadow-lg flex flex-col items-center justify-center">
+                <BarcodeSVG value={activeScanCard.card_code} height={175} />
               </div>
             )}
 
             {activeScanCard.card_code && activeScanType === 'qr' && (
               <div className="p-5 bg-white rounded-3xl border-2 border-gray-200 shadow-lg flex items-center justify-center">
-                <QRCodeSVG value={activeScanCard.card_code} size={250} />
+                <QRCodeSVG value={activeScanCard.card_code} size={260} />
               </div>
             )}
 
-            {getSingleFileUrl(activeScanCard, 'image') && (
+            {!activeScanCard.card_code && getSingleFileUrl(activeScanCard, 'image') && (
               <div className="p-3 bg-white rounded-2xl border border-gray-200 shadow max-w-full">
                 <img
                   src={getSingleFileUrl(activeScanCard, 'image')}
                   alt={activeScanCard.store_name}
-                  className="max-h-56 object-contain mx-auto"
+                  className="max-h-64 object-contain mx-auto"
                 />
               </div>
             )}
 
             {activeScanCard.card_code && (
-              <div className="bg-gray-100 px-5 py-2.5 rounded-xl">
-                <p className="font-mono text-xl font-bold tracking-widest text-black break-all">
+              <div className="bg-gray-100 px-6 py-3 rounded-xl">
+                <p className="font-mono text-xl sm:text-2xl font-bold tracking-widest text-black break-all">
                   {activeScanCard.card_code}
                 </p>
               </div>
@@ -412,11 +457,11 @@ export default function LoyaltyCardsTab({ loyaltyCards, setLoyaltyCards }) {
       {isFormOpen && (
         <div
           onClick={() => setIsFormOpen(false)}
-          className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-[120]"
+          className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-[120] overflow-y-auto"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white dark:bg-gray-900 dark:text-white rounded-2xl p-6 w-full max-w-md border dark:border-gray-800 shadow-2xl space-y-4"
+            className="bg-white dark:bg-gray-900 dark:text-white rounded-2xl p-6 w-full max-w-lg border dark:border-gray-800 shadow-2xl space-y-4 my-8"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-xl font-bold">
@@ -431,6 +476,73 @@ export default function LoyaltyCardsTab({ loyaltyCards, setLoyaltyCards }) {
             </div>
 
             <form onSubmit={handleSaveCard} className="space-y-4">
+              {/* Upload / Paste Photo to Auto-Parse Barcode or QR */}
+              <div
+                tabIndex={0}
+                onPaste={handlePasteImage}
+                className="border-2 border-dashed border-purple-300 dark:border-purple-800/70 rounded-xl p-3.5 text-center bg-purple-50/40 dark:bg-purple-950/20 focus:border-purple-500 outline-none relative"
+              >
+                {isScanningImage ? (
+                  <div className="py-4 flex flex-col items-center gap-2 text-purple-600 dark:text-purple-400">
+                    <Loader2 className="animate-spin" size={26} />
+                    <span className="text-xs font-bold">
+                      Streepjescode / QR-code uitlezen uit afbeelding...
+                    </span>
+                  </div>
+                ) : imagePreview ? (
+                  <div className="space-y-2">
+                    <div className="relative inline-block">
+                      <img
+                        src={imagePreview}
+                        alt="Kaartafbeelding"
+                        className="h-24 rounded-lg object-contain mx-auto border dark:border-gray-700"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setImageFile(null);
+                          setImagePreview('');
+                          setScanFeedback(null);
+                        }}
+                        className="absolute -top-2 -right-2 bg-red-600 text-white p-1 rounded-full shadow"
+                        title="Afbeelding verwijderen"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <label className="cursor-pointer flex flex-col items-center gap-1.5 text-purple-700 dark:text-purple-300 text-xs font-semibold py-2">
+                    <div className="flex items-center gap-1.5">
+                      <ImagePlus size={20} />
+                      <Sparkles size={16} />
+                    </div>
+                    <span>
+                      Upload foto of screenshot van kaart (of Ctrl+V) om code direct uit te lezen
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => handleImageUpload(e.target.files?.[0])}
+                    />
+                  </label>
+                )}
+
+                {scanFeedback && (
+                  <p
+                    className={`mt-2 text-xs font-semibold flex items-center justify-center gap-1 ${
+                      scanFeedback.type === 'success'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-amber-600 dark:text-amber-400'
+                    }`}
+                  >
+                    {scanFeedback.type === 'success' && <CheckCircle2 size={14} />}
+                    {scanFeedback.text}
+                  </p>
+                )}
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-gray-500 mb-1">
                   Winkelnaam *
@@ -446,7 +558,7 @@ export default function LoyaltyCardsTab({ loyaltyCards, setLoyaltyCards }) {
 
               <div>
                 <label className="block text-xs font-semibold text-gray-500 mb-1">
-                  Kaartnummer / code
+                  Kaartnummer / uitgelezen code
                 </label>
                 <input
                   type="text"
@@ -457,7 +569,7 @@ export default function LoyaltyCardsTab({ loyaltyCards, setLoyaltyCards }) {
                 />
               </div>
 
-              {/* Code Type Switch: Streepjescode vs QR-code */}
+              {/* Code Type Switch */}
               <div>
                 <label className="block text-xs font-semibold text-gray-500 mb-1">Codetype</label>
                 <div className="flex gap-2 bg-gray-100 dark:bg-gray-800 p-1 rounded-xl">
@@ -486,57 +598,19 @@ export default function LoyaltyCardsTab({ loyaltyCards, setLoyaltyCards }) {
                 </div>
               </div>
 
-              {/* Live Preview */}
+              {/* Live Wide Preview */}
               {cardCode.trim() && (
-                <div className="flex flex-col items-center p-3 bg-white rounded-xl border">
+                <div className="flex flex-col items-center p-3 bg-white rounded-xl border w-full">
                   {codeType === 'barcode' ? (
-                    <BarcodeSVG value={cardCode.trim()} height={70} />
+                    <BarcodeSVG value={cardCode.trim()} height={80} />
                   ) : (
-                    <QRCodeSVG value={cardCode.trim()} size={110} />
+                    <QRCodeSVG value={cardCode.trim()} size={115} />
                   )}
-                  <span className="text-[11px] text-gray-500 mt-1">
+                  <span className="text-[11px] text-gray-500 mt-1.5">
                     Live voorbeeld ({codeType === 'barcode' ? 'Streepjescode' : 'QR-code'})
                   </span>
                 </div>
               )}
-
-              {/* Optional Screenshot / Barcode Image */}
-              <div
-                tabIndex={0}
-                onPaste={handlePasteImage}
-                className="border-2 border-dashed border-gray-300 dark:border-gray-700 rounded-xl p-3 text-center bg-gray-50 dark:bg-gray-800 focus:border-purple-500 outline-none"
-              >
-                {imagePreview ? (
-                  <div className="relative inline-block">
-                    <img
-                      src={imagePreview}
-                      alt="Kaartafbeelding"
-                      className="h-24 rounded-lg object-contain mx-auto"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setImageFile(null);
-                        setImagePreview('');
-                      }}
-                      className="absolute -top-2 -right-2 bg-red-600 text-white p-1 rounded-full"
-                    >
-                      <X size={12} />
-                    </button>
-                  </div>
-                ) : (
-                  <label className="cursor-pointer flex flex-col items-center gap-1 text-purple-600 dark:text-purple-400 text-xs font-semibold py-1">
-                    <ImagePlus size={22} />
-                    <span>Optioneel: upload foto/screenshot van kaart of streepjescode</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => handleImageUpload(e.target.files?.[0])}
-                    />
-                  </label>
-                )}
-              </div>
 
               {/* Card Color */}
               <div>
@@ -573,7 +647,7 @@ export default function LoyaltyCardsTab({ loyaltyCards, setLoyaltyCards }) {
 
               <button
                 type="submit"
-                disabled={isSaving}
+                disabled={isSaving || isScanningImage}
                 className="w-full bg-purple-600 hover:bg-purple-700 text-white py-3 rounded-xl font-bold flex items-center justify-center gap-2 disabled:opacity-50 transition"
               >
                 {isSaving ? <Loader2 className="animate-spin" size={18} /> : <Barcode size={18} />}
