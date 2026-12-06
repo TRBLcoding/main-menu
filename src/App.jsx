@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import imageCompression from 'browser-image-compression';
 
+
 const genAI = new GoogleGenerativeAI(window.HA_CONFIG.GEMINI_API_KEY);
 
 const DEFAULT_CATEGORIES = [

@@ -12,6 +12,7 @@ on:
       - 'index.html'
       - 'vite.config.js'
       - 'tailwind.config.js'
+      - 'ha-addon/config.yaml'
 
 jobs:
   build-and-commit:
