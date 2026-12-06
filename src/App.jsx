@@ -1,11 +1,14 @@
 import { useState, useEffect, useMemo } from 'react';
 import { pb } from './pocketbaseClient';
+import FreezerTab from './FreezerTab';
+import PantryTab from './PantryTab';
+import LoyaltyCardsTab from './LoyaltyCardsTab';
 import { GoogleGenerativeAI, SchemaType } from '@google/generative-ai';
 import {
   Search, Plus, Clock, Users, ChefHat, X, Loader2, Trash2,
   Wand2, PenLine, ImagePlus, Edit2, Sun, Moon, Star, Check,
   Maximize2, ChevronLeft, ChevronRight, StickyNote, RotateCcw,
-  Sparkles, Images, Save
+  Sparkles, Images, Save, Snowflake, Package, QrCode
 } from 'lucide-react';
 import imageCompression from 'browser-image-compression';
 
@@ -53,7 +56,6 @@ async function fileToGenerativePart(file) {
   });
 }
 
-// Helper to normalize single or multiple PocketBase image filenames into URLs
 function extractRecipeImages(record) {
   const filenames = Array.isArray(record.image)
     ? record.image
@@ -67,7 +69,6 @@ function extractRecipeImages(record) {
   }));
 }
 
-// Helper to scale ingredient quantities (handles decimals, commas, fractions, mixed fractions, and ranges)
 function scaleAmount(amountStr, originalServings, targetServings) {
   if (!amountStr || !originalServings || originalServings <= 0 || originalServings === targetServings) {
     return amountStr;
@@ -77,7 +78,6 @@ function scaleAmount(amountStr, originalServings, targetServings) {
 
   const parseSingleNumber = (token) => {
     const cleaned = token.trim().replace(',', '.');
-    // Mixed fraction e.g. "1 1/2"
     const mixedMatch = cleaned.match(/^(\d+)\s+(\d+)\/(\d+)$/);
     if (mixedMatch) {
       const whole = parseFloat(mixedMatch[1]);
@@ -85,14 +85,12 @@ function scaleAmount(amountStr, originalServings, targetServings) {
       const den = parseFloat(mixedMatch[3]);
       return den !== 0 ? whole + num / den : NaN;
     }
-    // Simple fraction e.g. "3/4"
     const fracMatch = cleaned.match(/^(\d+)\/(\d+)$/);
     if (fracMatch) {
       const num = parseFloat(fracMatch[1]);
       const den = parseFloat(fracMatch[2]);
       return den !== 0 ? num / den : NaN;
     }
-    // Standard number
     if (/^\d+(\.\d+)?$/.test(cleaned)) {
       return parseFloat(cleaned);
     }
@@ -105,7 +103,6 @@ function scaleAmount(amountStr, originalServings, targetServings) {
     return Number.isInteger(rounded) ? String(rounded) : String(rounded);
   };
 
-  // Handle ranges like "2-3" or "2 - 3"
   const rangeMatch = amountStr.trim().match(/^([\d\s.,/]+)\s*-\s*([\d\s.,/]+)$/);
   if (rangeMatch) {
     const low = parseSingleNumber(rangeMatch[1]);
@@ -124,7 +121,16 @@ function scaleAmount(amountStr, originalServings, targetServings) {
 }
 
 export default function App() {
+  // Top-level Navigation Tab: 'recipes' | 'freezer' | 'pantry' | 'cards'
+  const [activeAppTab, setActiveAppTab] = useState('recipes');
+
+  // Collections State
   const [recipes, setRecipes] = useState([]);
+  const [freezerItems, setFreezerItems] = useState([]);
+  const [pantryItems, setPantryItems] = useState([]);
+  const [loyaltyCards, setLoyaltyCards] = useState([]);
+  const [freezerTriggerRecipe, setFreezerTriggerRecipe] = useState(null);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'made' | 'untried'
@@ -145,7 +151,7 @@ export default function App() {
   // Detail View Interactive States
   const [targetServings, setTargetServings] = useState(1);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
-  const [lightboxIndex, setLightboxIndex] = useState(null); // null = closed, number = active photo index
+  const [lightboxIndex, setLightboxIndex] = useState(null);
   const [noteDraft, setNoteDraft] = useState('');
   const [isSavingNote, setIsSavingNote] = useState(false);
   const [noteSavedFeedback, setNoteSavedFeedback] = useState(false);
@@ -161,9 +167,9 @@ export default function App() {
 
   // Manual/Edit Entry States
   const [manualRecipe, setManualRecipe] = useState(emptyManualRecipe);
-  const [existingImages, setExistingImages] = useState([]); // [{ filename, url }]
-  const [deletedImageFilenames, setDeletedImageFilenames] = useState([]); // [filename]
-  const [newImageFiles, setNewImageFiles] = useState([]); // [{ file, previewUrl }]
+  const [existingImages, setExistingImages] = useState([]);
+  const [deletedImageFilenames, setDeletedImageFilenames] = useState([]);
+  const [newImageFiles, setNewImageFiles] = useState([]);
   const [isSavingManual, setIsSavingManual] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
 
@@ -201,27 +207,38 @@ export default function App() {
     };
   }, [isDetailModalOpen]);
 
-  // --- KEYBOARD NAVIGATION FOR FULLSCREEN LIGHTBOX ---
+  // --- KEYBOARD NAVIGATION FOR LIGHTBOX & DETAIL MODAL ---
   useEffect(() => {
-    if (lightboxIndex === null || !selectedRecipe) return;
-    const total = selectedRecipe.images?.length || 0;
-    if (total === 0) return;
+    if (lightboxIndex !== null && selectedRecipe) {
+      const total = selectedRecipe.images?.length || 0;
+      if (total === 0) return;
 
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        setLightboxIndex(null);
-      } else if (e.key === 'ArrowRight') {
-        setLightboxIndex((prev) => (prev + 1) % total);
-      } else if (e.key === 'ArrowLeft') {
-        setLightboxIndex((prev) => (prev - 1 + total) % total);
-      }
-    };
+      const handleLightboxKey = (e) => {
+        if (e.key === 'Escape') {
+          setLightboxIndex(null);
+        } else if (e.key === 'ArrowRight') {
+          setLightboxIndex((prev) => (prev + 1) % total);
+        } else if (e.key === 'ArrowLeft') {
+          setLightboxIndex((prev) => (prev - 1 + total) % total);
+        }
+      };
 
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [lightboxIndex, selectedRecipe]);
+      window.addEventListener('keydown', handleLightboxKey);
+      return () => window.removeEventListener('keydown', handleLightboxKey);
+    }
 
-  // --- AUTO LOGIN & FETCH (POCKETBASE) ---
+    if (isDetailModalOpen) {
+      const handleModalEsc = (e) => {
+        if (e.key === 'Escape') {
+          closeDetailModal();
+        }
+      };
+      window.addEventListener('keydown', handleModalEsc);
+      return () => window.removeEventListener('keydown', handleModalEsc);
+    }
+  }, [lightboxIndex, selectedRecipe, isDetailModalOpen]);
+
+  // --- AUTO LOGIN & FETCH ALL COLLECTIONS (POCKETBASE) ---
   useEffect(() => {
     async function authenticateAndFetch() {
       setIsLoading(true);
@@ -229,10 +246,16 @@ export default function App() {
         const email = window.HA_CONFIG.AUTO_LOGIN_EMAIL;
         const password = window.HA_CONFIG.AUTO_LOGIN_PASSWORD;
         await pb.collection('_superusers').authWithPassword(email, password, { requestKey: null });
-        await fetchRecipes();
+        await Promise.all([
+          fetchRecipes(),
+          fetchFreezerItems(),
+          fetchPantryItems(),
+          fetchLoyaltyCards()
+        ]);
       } catch (error) {
         console.error('Auto-login failed:', error.message);
         alert('Login Failed. Check your PocketBase Superuser credentials in Home Assistant.');
+      } finally {
         setIsLoading(false);
       }
     }
@@ -260,9 +283,44 @@ export default function App() {
       });
       setRecipes(records.map(hydrateRecipe));
     } catch (error) {
-      console.error('Fetch error:', error);
+      console.error('Fetch recipes error:', error);
     }
-    setIsLoading(false);
+  }
+
+  async function fetchFreezerItems() {
+    try {
+      const records = await pb.collection('freezer_items').getFullList({
+        sort: '-created',
+        requestKey: null
+      });
+      setFreezerItems(records);
+    } catch (error) {
+      console.error('Fetch freezer items error:', error);
+    }
+  }
+
+  async function fetchPantryItems() {
+    try {
+      const records = await pb.collection('pantry_items').getFullList({
+        sort: '-created',
+        requestKey: null
+      });
+      setPantryItems(records);
+    } catch (error) {
+      console.error('Fetch pantry items error:', error);
+    }
+  }
+
+  async function fetchLoyaltyCards() {
+    try {
+      const records = await pb.collection('loyalty_cards').getFullList({
+        sort: '-created',
+        requestKey: null
+      });
+      setLoyaltyCards(records);
+    } catch (error) {
+      console.error('Fetch loyalty cards error:', error);
+    }
   }
 
   // --- UNIQUE INGREDIENTS (Autocomplete) ---
@@ -278,7 +336,20 @@ export default function App() {
     return Array.from(allIngredients).sort();
   }, [recipes]);
 
-  // --- AVAILABLE CATEGORIES (Defaults + any custom categories in DB) ---
+  // --- PANTRY IN-STOCK LOOKUP (for subtle badge on recipe ingredients) ---
+  const inStockPantryNames = useMemo(() => {
+    return pantryItems
+      .filter((i) => (i.status || 'in_stock') === 'in_stock' && i.name?.trim())
+      .map((i) => i.name.trim().toLowerCase());
+  }, [pantryItems]);
+
+  function isIngredientInPantry(ingName) {
+    if (!ingName) return false;
+    const lower = ingName.trim().toLowerCase();
+    return inStockPantryNames.some((p) => lower.includes(p) || p.includes(lower));
+  }
+
+  // --- AVAILABLE CATEGORIES ---
   const availableCategories = useMemo(() => {
     const categoryMap = new Map();
     DEFAULT_CATEGORIES.forEach((cat) => categoryMap.set(cat.toLowerCase(), cat));
@@ -293,7 +364,7 @@ export default function App() {
     return Array.from(categoryMap.values());
   }, [recipes]);
 
-  // --- OPEN DETAIL MODAL ---
+  // --- OPEN & CLOSE DETAIL MODAL ---
   function openRecipeDetail(recipe) {
     setSelectedRecipe(recipe);
     setTargetServings(recipe.servings || 1);
@@ -305,12 +376,23 @@ export default function App() {
     setIsDetailModalOpen(true);
   }
 
+  function closeDetailModal() {
+    setIsDetailModalOpen(false);
+    setDetailTab('recipe');
+    setLightboxIndex(null);
+  }
+
+  function handleSendRecipeToFreezer(recipe) {
+    closeDetailModal();
+    setFreezerTriggerRecipe(recipe);
+    setActiveAppTab('freezer');
+  }
+
   // --- QUICK UPDATES (RATING, MADE CHECKBOX, NOTES) ---
   async function handleQuickRating(recipeId, newRating, e) {
     if (e) e.stopPropagation();
     const target = recipes.find((r) => r.id === recipeId);
     if (!target) return;
-    // Clicking the currently active star resets rating to 0
     const finalRating = target.rating === newRating ? 0 : newRating;
 
     try {
@@ -431,7 +513,7 @@ export default function App() {
     setNewImageFiles((prev) => prev.filter((_, idx) => idx !== index));
   }
 
-  // --- AI PARSING (WITH SUMMARY INFERENCE, CATEGORY & EXTRA CONTEXT) ---
+  // --- AI PARSING ---
   async function parseRecipeWithAI() {
     setIsParsing(true);
     try {
@@ -533,7 +615,7 @@ For "category": classify into the closest match from [${DEFAULT_CATEGORIES.join(
     }
   }
 
-  // --- AI SUMMARY GENERATOR / CONDENSER FOR MANUAL/EDIT FORM ---
+  // --- AI SUMMARY GENERATOR ---
   async function generateSummaryForManualRecipe() {
     if (!manualRecipe.title && manualRecipe.ingredients.every((i) => !i.name.trim())) {
       return alert('Add a title or a few ingredients first so Gemini can infer a summary.');
@@ -582,12 +664,10 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
       formData.append('ingredients', JSON.stringify(cleanedIngredients));
       formData.append('instructions', JSON.stringify(cleanedInstructions));
 
-      // Remove deleted existing files in PocketBase
       deletedImageFilenames.forEach((filename) => {
         formData.append('image-', filename);
       });
 
-      // Append any newly added images
       newImageFiles.forEach((item) => {
         formData.append('image', item.file);
       });
@@ -614,7 +694,7 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
   }
 
   function startEditing(recipe) {
-    setIsDetailModalOpen(false);
+    closeDetailModal();
     setManualRecipe({
       ...emptyManualRecipe,
       ...recipe,
@@ -663,7 +743,7 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
     try {
       await pb.collection('recipes').delete(id);
       setRecipes((prev) => prev.filter((r) => r.id !== id));
-      setIsDetailModalOpen(false);
+      closeDetailModal();
     } catch (error) {
       alert('Failed to delete recipe.');
     }
@@ -717,13 +797,21 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
   const safeActiveImageIndex =
     activeDetailImages.length > 0 ? Math.min(activeImageIndex, activeDetailImages.length - 1) : 0;
 
+  const totalFreezerServings = useMemo(
+    () => freezerItems.reduce((sum, item) => sum + (Number(item.servings) || 1), 0),
+    [freezerItems]
+  );
+
   return (
     <div className="min-h-screen w-full transition-colors duration-200">
       <div className="max-w-6xl mx-auto p-6">
         {/* HEADER */}
-        <header className="flex flex-col md:flex-row justify-between items-center mb-6 gap-4">
+        <header className="flex flex-col md:flex-row justify-between items-center mb-5 gap-4">
           <div className="flex items-center justify-between w-full md:w-auto">
-            <div className="flex items-center gap-3 text-emerald-600 dark:text-emerald-400">
+            <div
+              onClick={() => setActiveAppTab('recipes')}
+              className="flex items-center gap-3 text-emerald-600 dark:text-emerald-400 cursor-pointer"
+            >
               <ChefHat size={32} />
               <h1 className="text-3xl font-bold">Main Menu ;)</h1>
             </div>
@@ -738,33 +826,37 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
             </button>
           </div>
 
-          <div className="flex w-full md:w-auto gap-3 items-center">
-            <div className="relative flex-1 md:w-96">
-              <Search className="absolute left-3 top-3 text-gray-400" size={20} />
-              <input
-                type="text"
-                placeholder="Search title or ingredients (e.g. chicken, garlic)..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-8 py-2 border rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none dark:bg-gray-800 dark:border-gray-700 dark:text-white transition-colors"
-              />
-              {searchQuery && (
-                <button
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-2.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
-                  title="Clear search"
-                >
-                  <X size={18} />
-                </button>
-              )}
-            </div>
+          <div className="flex w-full md:w-auto gap-3 items-center justify-end">
+            {activeAppTab === 'recipes' && (
+              <>
+                <div className="relative flex-1 md:w-96">
+                  <Search className="absolute left-3 top-3 text-gray-400" size={20} />
+                  <input
+                    type="text"
+                    placeholder="Search title or ingredients (e.g. chicken, garlic)..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full pl-10 pr-8 py-2 border rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none dark:bg-gray-800 dark:border-gray-700 dark:text-white transition-colors"
+                  />
+                  {searchQuery && (
+                    <button
+                      onClick={() => setSearchQuery('')}
+                      className="absolute right-2.5 top-2.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                      title="Clear search"
+                    >
+                      <X size={18} />
+                    </button>
+                  )}
+                </div>
 
-            <button
-              onClick={openNewRecipeModal}
-              className="bg-emerald-600 text-white px-4 py-2 rounded-xl flex items-center gap-2 hover:bg-emerald-700 transition font-medium"
-            >
-              <Plus size={20} /> <span className="hidden md:inline">Add</span>
-            </button>
+                <button
+                  onClick={openNewRecipeModal}
+                  className="bg-emerald-600 text-white px-4 py-2 rounded-xl flex items-center gap-2 hover:bg-emerald-700 transition font-medium"
+                >
+                  <Plus size={20} /> <span className="hidden md:inline">Add</span>
+                </button>
+              </>
+            )}
 
             {/* Desktop Dark Mode Toggle */}
             <button
@@ -777,231 +869,359 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
           </div>
         </header>
 
-        {/* FILTER & CATEGORY BAR */}
-        <div className="mb-6 space-y-3">
-          {/* Categories */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-            {['All', ...availableCategories].map((cat) => (
-              <button
-                key={cat}
-                onClick={() => setSelectedCategory(cat)}
-                className={`px-3.5 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition ${
-                  selectedCategory === cat
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-700'
+        {/* TOP NAVIGATION TABS */}
+        <nav className="flex items-center gap-2 overflow-x-auto pb-2 mb-6 border-b dark:border-gray-800 no-scrollbar">
+          <button
+            onClick={() => setActiveAppTab('recipes')}
+            className={`px-4 py-2.5 rounded-xl font-bold text-sm flex items-center gap-2 whitespace-nowrap transition ${
+              activeAppTab === 'recipes'
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-700'
+            }`}
+          >
+            <ChefHat size={18} />
+            <span>Recepten</span>
+            <span
+              className={`text-xs px-2 py-0.5 rounded-full ${
+                activeAppTab === 'recipes'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
+              }`}
+            >
+              {recipes.length}
+            </span>
+          </button>
+
+          <button
+            onClick={() => setActiveAppTab('freezer')}
+            className={`px-4 py-2.5 rounded-xl font-bold text-sm flex items-center gap-2 whitespace-nowrap transition ${
+              activeAppTab === 'freezer'
+                ? 'bg-sky-600 text-white shadow-sm'
+                : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-700'
+            }`}
+          >
+            <Snowflake size={18} />
+            <span>In diepvries</span>
+            {totalFreezerServings > 0 && (
+              <span
+                className={`text-xs px-2 py-0.5 rounded-full ${
+                  activeAppTab === 'freezer'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300'
                 }`}
               >
-                {cat}
-              </button>
-            ))}
-          </div>
+                {totalFreezerServings}p
+              </span>
+            )}
+          </button>
 
-          {/* Made Status & Minimum Rating Filters */}
-          <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-            <div className="flex items-center gap-2">
-              {[
-                { id: 'all', label: 'All Recipes' },
-                { id: 'made', label: '✓ Already Made' },
-                { id: 'untried', label: 'To Try' }
-              ].map((tab) => (
-                <button
-                  key={tab.id}
-                  onClick={() => setStatusFilter(tab.id)}
-                  className={`px-3 py-1 rounded-lg font-medium transition ${
-                    statusFilter === tab.id
-                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300'
-                      : 'text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+          <button
+            onClick={() => setActiveAppTab('pantry')}
+            className={`px-4 py-2.5 rounded-xl font-bold text-sm flex items-center gap-2 whitespace-nowrap transition ${
+              activeAppTab === 'pantry'
+                ? 'bg-amber-600 text-white shadow-sm'
+                : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-700'
+            }`}
+          >
+            <Package size={18} />
+            <span>Keukenkast</span>
+            {pantryItems.length > 0 && (
+              <span
+                className={`text-xs px-2 py-0.5 rounded-full ${
+                  activeAppTab === 'pantry'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300'
+                }`}
+              >
+                {pantryItems.length}
+              </span>
+            )}
+          </button>
 
-            <div className="flex items-center gap-1.5">
-              <span className="text-gray-500 dark:text-gray-400 text-xs mr-1">Min rating:</span>
-              {[0, 3, 4, 5].map((starVal) => (
-                <button
-                  key={starVal}
-                  onClick={() => setMinRating(starVal)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1 transition ${
-                    minRating === starVal
-                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
-                      : 'text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800'
-                  }`}
-                >
-                  {starVal === 0 ? (
-                    'Any'
-                  ) : (
-                    <>
-                      {starVal}+ <Star size={12} className="fill-amber-400 text-amber-400" />
-                    </>
-                  )}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
+          <button
+            onClick={() => setActiveAppTab('cards')}
+            className={`px-4 py-2.5 rounded-xl font-bold text-sm flex items-center gap-2 whitespace-nowrap transition ${
+              activeAppTab === 'cards'
+                ? 'bg-purple-600 text-white shadow-sm'
+                : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-700'
+            }`}
+          >
+            <QrCode size={18} />
+            <span>Klantenkaarten</span>
+            {loyaltyCards.length > 0 && (
+              <span
+                className={`text-xs px-2 py-0.5 rounded-full ${
+                  activeAppTab === 'cards'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300'
+                }`}
+              >
+                {loyaltyCards.length}
+              </span>
+            )}
+          </button>
+        </nav>
 
-        {/* RECIPE GRID */}
-        {isLoading ? (
-          <div className="flex justify-center mt-20">
-            <Loader2 className="animate-spin text-emerald-600" size={40} />
-          </div>
-        ) : filteredRecipes.length === 0 ? (
-          <div className="text-center py-16 text-gray-500 dark:text-gray-400">
-            <ChefHat size={48} className="mx-auto mb-3 opacity-40" />
-            <p className="text-lg font-medium">No matching recipes found.</p>
-            <p className="text-sm mt-1">Try clearing your filters or searching by different ingredients.</p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredRecipes.map((recipe) => {
-              const matchedIngredients =
-                searchTerms.length > 0
-                  ? (recipe.ingredients || [])
-                      .map((i) => i.name?.trim())
-                      .filter(
-                        (name) => name && searchTerms.some((term) => name.toLowerCase().includes(term))
-                      )
-                  : [];
+        {/* TAB 2: IN DIEPVRIES */}
+        {activeAppTab === 'freezer' && (
+          <FreezerTab
+            recipes={recipes}
+            freezerItems={freezerItems}
+            setFreezerItems={setFreezerItems}
+            onOpenRecipe={(recipe) => openRecipeDetail(recipe)}
+            externalTriggerRecipe={freezerTriggerRecipe}
+            onClearExternalTrigger={() => setFreezerTriggerRecipe(null)}
+          />
+        )}
 
-              return (
-                <div
-                  key={recipe.id}
-                  onClick={() => openRecipeDetail(recipe)}
-                  className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm hover:shadow-md transition cursor-pointer border dark:border-gray-700 overflow-hidden group flex flex-col"
-                >
-                  {/* Card Image with Lazy Load & Badges */}
-                  <div className="h-48 bg-emerald-100 dark:bg-emerald-900/30 flex items-center justify-center overflow-hidden relative">
-                    {recipe.image_url ? (
-                      <img
-                        src={recipe.image_url}
-                        alt={recipe.title}
-                        loading="lazy"
-                        decoding="async"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
-                    ) : (
-                      <ChefHat size={48} className="text-emerald-300 dark:text-emerald-700" />
-                    )}
+        {/* TAB 3: KEUKENKAST */}
+        {activeAppTab === 'pantry' && (
+          <PantryTab pantryItems={pantryItems} setPantryItems={setPantryItems} />
+        )}
 
-                    {/* Top Left: Category Pill */}
-                    {recipe.category && (
-                      <span className="absolute top-3 left-3 bg-black/60 backdrop-blur-sm text-white text-xs font-semibold px-2.5 py-1 rounded-full">
-                        {recipe.category}
-                      </span>
-                    )}
+        {/* TAB 4: KLANTENKAARTEN */}
+        {activeAppTab === 'cards' && (
+          <LoyaltyCardsTab loyaltyCards={loyaltyCards} setLoyaltyCards={setLoyaltyCards} />
+        )}
 
-                    {/* Top Right: Quick "Already Made" Checkbox Toggle */}
+        {/* TAB 1: RECEPTEN */}
+        {activeAppTab === 'recipes' && (
+          <>
+            {/* FILTER & CATEGORY BAR */}
+            <div className="mb-6 space-y-3">
+              {/* Categories */}
+              <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+                {['All', ...availableCategories].map((cat) => (
+                  <button
+                    key={cat}
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`px-3.5 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition ${
+                      selectedCategory === cat
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-700'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+
+              {/* Made Status & Minimum Rating Filters */}
+              <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+                <div className="flex items-center gap-2">
+                  {[
+                    { id: 'all', label: 'All Recipes' },
+                    { id: 'made', label: '✓ Already Made' },
+                    { id: 'untried', label: 'To Try' }
+                  ].map((tab) => (
                     <button
-                      type="button"
-                      onClick={(e) => handleQuickToggleMade(recipe.id, e)}
-                      title={recipe.made ? 'Marked as made (click to unmark)' : 'Mark as already made'}
-                      className={`absolute top-3 right-3 px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1 backdrop-blur-sm transition shadow-sm ${
-                        recipe.made
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-white/85 dark:bg-gray-900/80 text-gray-700 dark:text-gray-200 hover:bg-white'
+                      key={tab.id}
+                      onClick={() => setStatusFilter(tab.id)}
+                      className={`px-3 py-1 rounded-lg font-medium transition ${
+                        statusFilter === tab.id
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300'
+                          : 'text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800'
                       }`}
                     >
-                      <span
-                        className={`w-3.5 h-3.5 rounded flex items-center justify-center border ${
-                          recipe.made
-                            ? 'border-white bg-white/20'
-                            : 'border-gray-400 dark:border-gray-500'
-                        }`}
-                      >
-                        {recipe.made && <Check size={11} strokeWidth={3} />}
-                      </span>
-                      Made
+                      {tab.label}
                     </button>
+                  ))}
+                </div>
 
-                    {/* Bottom Right: Multi-Photo Counter */}
-                    {recipe.images?.length > 1 && (
-                      <span className="absolute bottom-2.5 right-2.5 bg-black/65 backdrop-blur-sm text-white text-xs font-medium px-2 py-0.5 rounded-md flex items-center gap-1">
-                        <Images size={13} /> {recipe.images.length}
-                      </span>
-                    )}
-                  </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-gray-500 dark:text-gray-400 text-xs mr-1">Min rating:</span>
+                  {[0, 3, 4, 5].map((starVal) => (
+                    <button
+                      key={starVal}
+                      onClick={() => setMinRating(starVal)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1 transition ${
+                        minRating === starVal
+                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                          : 'text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800'
+                      }`}
+                    >
+                      {starVal === 0 ? (
+                        'Any'
+                      ) : (
+                        <>
+                          {starVal}+ <Star size={12} className="fill-amber-400 text-amber-400" />
+                        </>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
 
-                  {/* Card Body */}
-                  <div className="p-5 flex-1 flex flex-col justify-between">
-                    <div>
-                      <div className="flex items-start justify-between gap-2 mb-1.5">
-                        <h3 className="font-bold text-xl line-clamp-1 dark:text-white">{recipe.title}</h3>
-                      </div>
+            {/* RECIPE GRID */}
+            {isLoading ? (
+              <div className="flex justify-center mt-20">
+                <Loader2 className="animate-spin text-emerald-600" size={40} />
+              </div>
+            ) : filteredRecipes.length === 0 ? (
+              <div className="text-center py-16 text-gray-500 dark:text-gray-400">
+                <ChefHat size={48} className="mx-auto mb-3 opacity-40" />
+                <p className="text-lg font-medium">No matching recipes found.</p>
+                <p className="text-sm mt-1">
+                  Try clearing your filters or searching by different ingredients.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {filteredRecipes.map((recipe) => {
+                  const matchedIngredients =
+                    searchTerms.length > 0
+                      ? (recipe.ingredients || [])
+                          .map((i) => i.name?.trim())
+                          .filter(
+                            (name) =>
+                              name && searchTerms.some((term) => name.toLowerCase().includes(term))
+                          )
+                      : [];
 
-                      {/* Star Rating Row */}
-                      <div
-                        className="flex items-center gap-0.5 mb-2.5"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {[1, 2, 3, 4, 5].map((star) => (
-                          <button
-                            key={star}
-                            type="button"
-                            onClick={(e) => handleQuickRating(recipe.id, star, e)}
-                            className="p-0.5 hover:scale-110 transition-transform"
-                            title={`Rate ${star} star${star > 1 ? 's' : ''}`}
-                          >
-                            <Star
-                              size={15}
-                              className={
-                                star <= (recipe.rating || 0)
-                                  ? 'fill-amber-400 text-amber-400'
-                                  : 'text-gray-300 dark:text-gray-600'
-                              }
-                            />
-                          </button>
-                        ))}
-                        {recipe.notes?.trim() && (
+                  return (
+                    <div
+                      key={recipe.id}
+                      onClick={() => openRecipeDetail(recipe)}
+                      className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm hover:shadow-md transition cursor-pointer border dark:border-gray-700 overflow-hidden group flex flex-col"
+                    >
+                      {/* Card Image */}
+                      <div className="h-48 bg-emerald-100 dark:bg-emerald-900/30 flex items-center justify-center overflow-hidden relative">
+                        {recipe.image_url ? (
+                          <img
+                            src={recipe.image_url}
+                            alt={recipe.title}
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        ) : (
+                          <ChefHat size={48} className="text-emerald-300 dark:text-emerald-700" />
+                        )}
+
+                        {recipe.category && (
+                          <span className="absolute top-3 left-3 bg-black/60 backdrop-blur-sm text-white text-xs font-semibold px-2.5 py-1 rounded-full">
+                            {recipe.category}
+                          </span>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={(e) => handleQuickToggleMade(recipe.id, e)}
+                          title={recipe.made ? 'Marked as made (click to unmark)' : 'Mark as already made'}
+                          className={`absolute top-3 right-3 px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1 backdrop-blur-sm transition shadow-sm ${
+                            recipe.made
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-white/85 dark:bg-gray-900/80 text-gray-700 dark:text-gray-200 hover:bg-white'
+                          }`}
+                        >
                           <span
-                            className="ml-auto text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-1"
-                            title="Has personal notes"
+                            className={`w-3.5 h-3.5 rounded flex items-center justify-center border ${
+                              recipe.made
+                                ? 'border-white bg-white/20'
+                                : 'border-gray-400 dark:border-gray-500'
+                            }`}
                           >
-                            <StickyNote size={13} /> Notes
+                            {recipe.made && <Check size={11} strokeWidth={3} />}
+                          </span>
+                          Made
+                        </button>
+
+                        {recipe.images?.length > 1 && (
+                          <span className="absolute bottom-2.5 right-2.5 bg-black/65 backdrop-blur-sm text-white text-xs font-medium px-2 py-0.5 rounded-md flex items-center gap-1">
+                            <Images size={13} /> {recipe.images.length}
                           </span>
                         )}
                       </div>
 
-                      <p className="text-gray-500 dark:text-gray-400 text-sm mb-3 line-clamp-2">
-                        {recipe.summary || 'No summary available.'}
-                      </p>
+                      {/* Card Body */}
+                      <div className="p-5 flex-1 flex flex-col justify-between">
+                        <div>
+                          <div className="flex items-start justify-between gap-2 mb-1.5">
+                            <h3 className="font-bold text-xl line-clamp-1 dark:text-white">
+                              {recipe.title}
+                            </h3>
+                          </div>
 
-                      {/* Matched Ingredients Indicator */}
-                      {matchedIngredients.length > 0 && (
-                        <div className="mb-3 flex flex-wrap gap-1">
-                          {matchedIngredients.slice(0, 3).map((ingName, idx) => (
-                            <span
-                              key={idx}
-                              className="text-xs bg-emerald-50 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 rounded-md font-medium"
-                            >
-                              ✓ {ingName}
-                            </span>
-                          ))}
+                          {/* Star Rating Row */}
+                          <div
+                            className="flex items-center gap-0.5 mb-2.5"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {[1, 2, 3, 4, 5].map((star) => (
+                              <button
+                                key={star}
+                                type="button"
+                                onClick={(e) => handleQuickRating(recipe.id, star, e)}
+                                className="p-0.5 hover:scale-110 transition-transform"
+                                title={`Rate ${star} star${star > 1 ? 's' : ''}`}
+                              >
+                                <Star
+                                  size={15}
+                                  className={
+                                    star <= (recipe.rating || 0)
+                                      ? 'fill-amber-400 text-amber-400'
+                                      : 'text-gray-300 dark:text-gray-600'
+                                  }
+                                />
+                              </button>
+                            ))}
+                            {recipe.notes?.trim() && (
+                              <span
+                                className="ml-auto text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-1"
+                                title="Has personal notes"
+                              >
+                                <StickyNote size={13} /> Notes
+                              </span>
+                            )}
+                          </div>
+
+                          <p className="text-gray-500 dark:text-gray-400 text-sm mb-3 line-clamp-2">
+                            {recipe.summary || 'No summary available.'}
+                          </p>
+
+                          {matchedIngredients.length > 0 && (
+                            <div className="mb-3 flex flex-wrap gap-1">
+                              {matchedIngredients.slice(0, 3).map((ingName, idx) => (
+                                <span
+                                  key={idx}
+                                  className="text-xs bg-emerald-50 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 rounded-md font-medium"
+                                >
+                                  ✓ {ingName}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
 
-                    <div className="flex gap-4 text-sm text-gray-600 dark:text-gray-400 pt-2 border-t dark:border-gray-700/60">
-                      <span className="flex items-center gap-1">
-                        <Clock size={16} /> {(recipe.prep_time_minutes || 0) + (recipe.cook_time_minutes || 0)}m
-                      </span>
-                      <span className="flex items-center gap-1">
-                        <Users size={16} /> {recipe.servings || 1}
-                      </span>
+                        <div className="flex gap-4 text-sm text-gray-600 dark:text-gray-400 pt-2 border-t dark:border-gray-700/60">
+                          <span className="flex items-center gap-1">
+                            <Clock size={16} />{' '}
+                            {(recipe.prep_time_minutes || 0) + (recipe.cook_time_minutes || 0)}m
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <Users size={16} /> {recipe.servings || 1}
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
 
-        {/* ADD / EDIT MODAL */}
+        {/* ADD / EDIT RECIPE MODAL */}
         {isAddModalOpen && (
-          <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-[100] overflow-y-auto">
-            <div className="bg-white dark:bg-gray-900 dark:text-white rounded-2xl p-6 w-full max-w-3xl my-8 border dark:border-gray-800 shadow-2xl">
+          <div
+            onClick={closeAddModal}
+            className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-[100] overflow-y-auto"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white dark:bg-gray-900 dark:text-white rounded-2xl p-6 w-full max-w-3xl my-8 border dark:border-gray-800 shadow-2xl"
+            >
               <div className="flex justify-between items-center mb-6">
                 <h2 className="text-2xl font-bold">{manualRecipe.id ? 'Edit Recipe' : 'Add Recipe'}</h2>
                 <button
@@ -1101,7 +1321,7 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                       {importImage ? (
                         <div className="text-center">
                           <p className="text-emerald-600 dark:text-emerald-400 font-bold mb-2">
-                            📸 Selected: {importImage.name}
+                            Selected: {importImage.name}
                           </p>
                           <button
                             onClick={() => setImportImage(null)}
@@ -1129,10 +1349,10 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                     </div>
                   )}
 
-                  {/* Extra Task / Context Box for Gemini */}
                   <div className="bg-gray-50 dark:bg-gray-800/70 p-3.5 rounded-xl border dark:border-gray-700 space-y-2">
                     <label className="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 flex items-center gap-1.5">
-                      <Sparkles size={14} className="text-emerald-500" /> Extra instructions or context for Gemini (optional)
+                      <Sparkles size={14} className="text-emerald-500" /> Extra instructions or
+                      context for Gemini (optional)
                     </label>
                     <textarea
                       value={aiExtraContext}
@@ -1183,7 +1403,6 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
               {/* MANUAL / EDIT MODE */}
               {addMode === 'manual' && (
                 <div className="space-y-6 animate-in fade-in duration-200 h-[65vh] overflow-y-auto pr-2 no-scrollbar">
-                  {/* Multi-Image Upload & Gallery */}
                   <div
                     tabIndex={0}
                     onPaste={handlePaste}
@@ -1263,7 +1482,6 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                     )}
                   </div>
 
-                  {/* Basic Info, Category, Rating & Made Status */}
                   <div className="space-y-4">
                     <input
                       type="text"
@@ -1273,7 +1491,6 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                       className="w-full p-3 border dark:border-gray-700 rounded-xl font-bold text-lg focus:ring-2 focus:ring-emerald-500 outline-none dark:bg-gray-800"
                     />
 
-                    {/* Category, Rating & Made Row */}
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
                         <label className="block text-xs text-gray-500 mb-1">Category</label>
@@ -1338,7 +1555,6 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                       </div>
                     </div>
 
-                    {/* Summary with Gemini Infer/Condense Helper */}
                     <div>
                       <div className="flex items-center justify-between mb-1">
                         <label className="text-xs text-gray-500">Short Summary</label>
@@ -1422,7 +1638,6 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                     ))}
                   </datalist>
 
-                  {/* Ingredients */}
                   <div>
                     <h3 className="font-bold mb-2 flex items-center justify-between">
                       Ingredients
@@ -1494,7 +1709,6 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                     </div>
                   </div>
 
-                  {/* Instructions */}
                   <div>
                     <h3 className="font-bold mb-2 flex items-center justify-between">
                       Instructions
@@ -1543,7 +1757,6 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                     </div>
                   </div>
 
-                  {/* Post-cooking Notes */}
                   <div>
                     <h3 className="font-bold mb-2">Remarks / Notes</h3>
                     <textarea
@@ -1574,16 +1787,19 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
           </div>
         )}
 
-        {/* DETAIL MODAL */}
+        {/* RECIPE DETAIL MODAL (Clicking next to the recipe closes it) */}
         {isDetailModalOpen && selectedRecipe && (
-          <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-[100] p-0 md:p-4">
-            <div className="bg-white dark:bg-gray-900 w-full h-full md:h-auto md:max-h-[90vh] md:max-w-3xl md:rounded-2xl flex flex-col overflow-hidden relative">
-              {/* Close Button Top Right (Floating) */}
+          <div
+            onClick={closeDetailModal}
+            className="fixed inset-0 bg-black/70 flex items-center justify-center z-[100] p-0 md:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white dark:bg-gray-900 w-full h-full md:h-auto md:max-h-[90vh] md:max-w-3xl md:rounded-2xl flex flex-col overflow-hidden relative"
+            >
+              {/* Close Button Top Right */}
               <button
-                onClick={() => {
-                  setIsDetailModalOpen(false);
-                  setDetailTab('recipe');
-                }}
+                onClick={closeDetailModal}
                 className="absolute top-4 right-4 z-[110] p-2 bg-black/50 hover:bg-black/80 text-white rounded-full transition backdrop-blur-sm"
               >
                 <X size={24} />
@@ -1600,7 +1816,6 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                       className="w-full h-full object-cover opacity-90 cursor-zoom-in"
                     />
 
-                    {/* Fullscreen Expand Button */}
                     <button
                       type="button"
                       onClick={() => setLightboxIndex(safeActiveImageIndex)}
@@ -1611,7 +1826,6 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                       <span className="hidden sm:inline">Fullscreen</span>
                     </button>
 
-                    {/* Carousel Controls if Multiple Images */}
                     {activeDetailImages.length > 1 && (
                       <>
                         <button
@@ -1636,7 +1850,6 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                           <ChevronRight size={20} />
                         </button>
 
-                        {/* Photo Dots Indicator */}
                         <div className="absolute bottom-20 md:bottom-4 left-1/2 -translate-x-1/2 z-20 flex gap-1.5 bg-black/40 px-2.5 py-1 rounded-full backdrop-blur-sm">
                           {activeDetailImages.map((_, idx) => (
                             <button
@@ -1662,7 +1875,6 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                       : 'pt-16'
                   } px-6 pb-0 border-b dark:border-gray-800 shadow-[0_-10px_20px_rgba(0,0,0,0.1)] md:shadow-none`}
                 >
-                  {/* Thumbnail Strip for Multiple Photos */}
                   {activeDetailImages.length > 1 && (
                     <div className="flex gap-2 mb-4 overflow-x-auto pb-1 no-scrollbar">
                       {activeDetailImages.map((img, idx) => (
@@ -1676,13 +1888,18 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                               : 'border-transparent opacity-70 hover:opacity-100'
                           }`}
                         >
-                          <img src={img.url} alt="" loading="lazy" className="w-full h-full object-cover" />
+                          <img
+                            src={img.url}
+                            alt=""
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                          />
                         </button>
                       ))}
                     </div>
                   )}
 
-                  {/* Category Badge & Interactive Rating / Made Controls */}
+                  {/* Category, Rating, Already Made & Freeze Shortcut */}
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                     <div className="flex items-center gap-2">
                       {selectedRecipe.category && (
@@ -1691,7 +1908,6 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                         </span>
                       )}
 
-                      {/* Interactive Star Rating */}
                       <div className="flex items-center gap-0.5">
                         {[1, 2, 3, 4, 5].map((star) => (
                           <button
@@ -1714,16 +1930,26 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                       </div>
                     </div>
 
-                    {/* Interactive "Already Made" Checkbox */}
-                    <label className="flex items-center gap-2 px-3 py-1.5 rounded-xl border dark:border-gray-700 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 transition select-none">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(selectedRecipe.made)}
-                        onChange={() => handleQuickToggleMade(selectedRecipe.id)}
-                        className="w-4 h-4 text-emerald-600 rounded"
-                      />
-                      <span className="text-sm font-semibold dark:text-gray-200">Already made</span>
-                    </label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleSendRecipeToFreezer(selectedRecipe)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-100 text-sky-800 hover:bg-sky-200 dark:bg-sky-900/50 dark:text-sky-300 dark:hover:bg-sky-900/70 text-xs font-bold transition"
+                        title="Portie(s) van dit recept toevoegen aan de diepvries"
+                      >
+                        <Snowflake size={14} /> In diepvries steken
+                      </button>
+
+                      <label className="flex items-center gap-2 px-3 py-1.5 rounded-xl border dark:border-gray-700 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 transition select-none">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(selectedRecipe.made)}
+                          onChange={() => handleQuickToggleMade(selectedRecipe.id)}
+                          className="w-4 h-4 text-emerald-600 rounded"
+                        />
+                        <span className="text-sm font-semibold dark:text-gray-200">Already made</span>
+                      </label>
+                    </div>
                   </div>
 
                   <h2 className="text-3xl font-bold dark:text-white">{selectedRecipe.title}</h2>
@@ -1775,13 +2001,12 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                   {detailTab === 'recipe' ? (
                     <div className="p-6 space-y-8">
                       <div className="grid md:grid-cols-3 gap-8">
-                        {/* Ingredients with Portion Scaler */}
+                        {/* Ingredients with Portion Scaler & Pantry Check */}
                         <div className="md:col-span-1">
                           <div className="flex items-center justify-between mb-3 border-b dark:border-gray-800 pb-2">
                             <h3 className="font-bold text-xl dark:text-white">Ingredients</h3>
                           </div>
 
-                          {/* Servings Calculator Control */}
                           <div className="flex items-center justify-between bg-gray-50 dark:bg-gray-800/80 p-2.5 rounded-xl border dark:border-gray-700 mb-4">
                             <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">
                               Persons:
@@ -1827,6 +2052,7 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                               const isScaled =
                                 targetServings !== (selectedRecipe.servings || 1) &&
                                 scaledAmt !== ing.amount;
+                              const inPantry = isIngredientInPantry(ing.name);
 
                               return (
                                 <li key={i} className="flex items-start gap-2">
@@ -1834,7 +2060,7 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                                     type="checkbox"
                                     className="mt-1 w-4 h-4 text-emerald-600 rounded"
                                   />
-                                  <span className="text-gray-700 dark:text-gray-300">
+                                  <span className="text-gray-700 dark:text-gray-300 flex-1">
                                     <strong
                                       className={
                                         isScaled ? 'text-emerald-600 dark:text-emerald-400' : ''
@@ -1843,6 +2069,14 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                                       {scaledAmt} {ing.unit}
                                     </strong>{' '}
                                     {ing.name}
+                                    {inPantry && (
+                                      <span
+                                        className="ml-1.5 inline-flex items-center text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+                                        title="Op voorraad in je keukenkast"
+                                      >
+                                        in kast
+                                      </span>
+                                    )}
                                   </span>
                                 </li>
                               );
@@ -1870,11 +2104,12 @@ Instructions: ${manualRecipe.instructions.filter(Boolean).join(' ')}`;
                         </div>
                       </div>
 
-                      {/* Post-Cooking Remarks / Note Box */}
+                      {/* Post-Cooking Remarks */}
                       <div className="pt-6 border-t dark:border-gray-800">
                         <div className="flex items-center justify-between mb-2">
                           <h3 className="font-bold text-lg dark:text-white flex items-center gap-2">
-                            <StickyNote size={18} className="text-emerald-500" /> Remarks & Cooking Notes
+                            <StickyNote size={18} className="text-emerald-500" /> Remarks & Cooking
+                            Notes
                           </h3>
                           {noteSavedFeedback && (
                             <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
